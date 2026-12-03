@@ -580,6 +580,8 @@ tr.sel td{background:rgba(220,38,38,.08)}
     <div class="field"><label for="snSummary" style="font-weight:400">Fault →</label><input id="snSummary" placeholder="Order Summary"></div>
     <div class="field"><label for="snInfo" style="font-weight:400">Resolution →</label><input id="snInfo" placeholder="Additional Information, Order Description"></div>
     <div class="field"><label for="snAglRef" style="font-weight:400">AGL WO# →</label><input id="snAglRef" placeholder="Agility Reference"></div>
+    <label class="radio" style="margin:0 0 10px"><input type="checkbox" id="snPhotos"><span><b>Attach the job’s photos to the EAM Work Order</b><br><span class="hint">Added after the Work Order is created (Auto EAM, or → EAM while Repair Logger is open).</span></span></label>
+    <div class="field" style="margin:0 0 12px 28px"><label for="snAttachType" style="font-weight:400">Attachment Type for the photos</label><input id="snAttachType" placeholder="Image" style="max-width:200px"></div>
     <div class="field"><label for="snKeepValues" style="font-weight:400">Also set (one per line, Field name=value)</label><textarea id="snKeepValues" rows="2" placeholder="Work Order Type=Corrective Maintenance"></textarea></div>
     <div class="field"><label for="snTable" style="font-weight:400">ServiceNow table</label><input id="snTable" placeholder="x_nuvo_eam_clinical_work_orders" spellcheck="false"><div class="hint">Clinical Work Orders, the same table Service Report Helper uses.</div></div>
     <div class="field"><label for="snWait" style="font-weight:400">Wait after Asset / Assigned To (seconds)</label><input id="snWait" type="number" min="0" max="30" step="0.5" placeholder="2" style="max-width:120px"></div>
@@ -608,8 +610,8 @@ tr.sel td{background:rgba(220,38,38,.08)}
 <script type="text/plain" id="lockedScript"></script>
 <script>
 (async () => {
-const APP_VERSION = '2.31.1';
-const FILL_LATEST = '4.7.1'; // the Fill AGL / Fill EAM script this app expects
+const APP_VERSION = '2.32.1';
+const FILL_LATEST = '4.8.1'; // the Fill AGL / Fill EAM script this app expects
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d){ try{ const v = localStorage.getItem('rl_'+k); return v==null ? d : JSON.parse(v); }catch{ return d; } },
@@ -627,7 +629,7 @@ const DEFAULT_SETTINGS = {
   ghOwner: '', ghRepo: 'repair-logs', ghBranch: 'main', ghFolder: '',
   appRepo: 'repair-logger', appBranch: 'main', appPath: 'index.html',
   agAsset: 'Equipment, Reported Equipment', agAssetTag: 'MES Asset Tag Number, #598710, >Additional Comments', agResponse: 'Response Date/Time', agResponseMins: '5', agReqMinus: '5', agFault: 'Additional Comments', agResolution: 'Comments',
-  agStart: 'Please enter your request details here', agEnd: 'Completion Date', agDecouple: 'Decouple Asset?', agRoom: 'Room Number', agRoomUncheck: 'Use my default room for this request', agRoomPrefix: '%', askEam: true, agHelper: true, agAutoComplete: false, agAutoSubmit: true, agSubmitSecs: '10', agMaxHours: '4',
+  agStart: 'Please enter your request details here', agEnd: 'Completion Date', agDecouple: 'Decouple Asset?', agRoom: 'Room Number', agRoomUncheck: 'Use my default room for this request', agRoomPrefix: '%', askEam: true, agHelper: true, agAutoComplete: false, agAutoSubmit: true, agSubmitSecs: '10', agMaxHours: '4', snPhotos: true, snAttachType: 'Image',
   agAutoLimit: '20', agAutoUrl: 'https://agility/Agility/MainMenuDashboard.aspx#', agAddLabel: 'Add Completed Self-Service Request', agAutoEvery: '3',
   snNewUrl: '', snAssignee: 'Keith Nissanka', snAsset: 'Asset', snAssigned: 'Assigned To', snSummary: 'Order Summary', snInfo: 'Additional Information, Order Description', snAglRef: 'Agility Reference', snWait: '2', snTable: 'x_nuvo_eam_clinical_work_orders', snKeepValues: 'Work Order Type=Corrective Maintenance\nInitiation Reason=Equipment Fault', agWaitRoom: '2', agWaitDecouple: '2', agWaitEquipment: '3', agWaitDropdown: '2', agWaitMes: '5', agWaitFields: '8',
   agTriage: 'Medical Equipment Repair - Portable Equipment\nGeneral equipment\nDevice CAN still be used\nCleaning IS NOT required prior to repair\nNO immediate health and safety risk to patients or property', agDelay: '2',
@@ -1874,19 +1876,35 @@ async function updateJob(j, changes){
   }
   return true;
 }
+// A job photo as a Blob, from this device or decrypted from GitHub (or the folder / OneDrive)
+async function photoBlob(name){
+  let b = await idb.get('p:'+name);
+  if(!b && photoUrlCache[name]) b = await fetch(photoUrlCache[name]).then(r => r.blob()).catch(()=>null);
+  if(!b && dashSourceFS) b = await fsBackend.getFile('photos/'+name).catch(()=>null);
+  if(!b && cryptoKeys && ghConfigured()){ try{ const enc = await ghGetBytes(settings.ghRepo, ghBranch(), ghPrefix()+await opaqueName('photos/'+name)); if(enc) b = new Blob([await decryptBytes(enc)], {type:'image/jpeg'}); }catch(e){ console.warn('photo', name, e); } }
+  if(!b && dashSourceOD){ try{ const g = await graph(odPath('photos/'+name)+'/content'); if(g.ok) b = await g.blob(); }catch{} }
+  return b;
+}
+async function snPhotos(j){
+  if(settings.snPhotos === false || !(j.photos||[]).length) return [];
+  const out = [];
+  for(const name of j.photos){ const b = await photoBlob(name).catch(()=>null); if(b) out.push({name, type: b.type || 'image/jpeg', blob: b}); }
+  if(out.length < j.photos.length) toast((j.photos.length - out.length)+' photo(s) of '+j.asset+' couldn’t be loaded for EAM');
+  return out;
+}
 function snPayload(j){
   const fields = [];
   const add = (k, value, ref) => labelsOf(k).forEach(label => fields.push({label, key:k, value: value ?? '', ref: !!ref}));
   add('snAsset', j.asset, true); add('snAssigned', settings.snAssignee, true);
   add('snSummary', j.fault); add('snInfo', j.resolution); add('snAglRef', j.aglWo);
   const keepValues = (settings.snKeepValues||'').split('\n').map(l => l.split('=')).filter(p => p.length>1 && p[0].trim() && p.slice(1).join('=').trim()).map(p => ({label:p[0].trim(), value:p.slice(1).join('=').trim()}));
-  return 'REPAIRLOGGER-SN2:'+JSON.stringify({v:2, id:j.id, asset:j.asset, table:(settings.snTable||'x_nuvo_eam_clinical_work_orders').trim(), wait:secs('snWait',2), keepValues, fields});
+  return 'REPAIRLOGGER-SN2:'+JSON.stringify({v:2, id:j.id, asset:j.asset, photoCount: settings.snPhotos !== false ? (j.photos||[]).length : 0, attachType: (settings.snAttachType||'Image').trim(), table:(settings.snTable||'x_nuvo_eam_clinical_work_orders').trim(), wait:secs('snWait',2), keepValues, fields});
 }
 async function sendToEam(j){
   const text = snPayload(j);
   try{ await navigator.clipboard.writeText(text); }
   catch{ const t=document.createElement('textarea'); t.value=text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
-  pendingSn = text;
+  pendingSn = text; pendingSnJob = j;
   if(settings.snNewUrl) window.open(settings.snNewUrl, 'rl-servicenow');
   toast(`${j.asset} ready. In ServiceNow click the ⚡ Fill EAM bookmark (its panel should show ${FILL_LATEST}).`);
   if(!j.snAt){ await updateJob(j, {snAt: localInput(new Date()).replace('T',' ')}); renderDash(); }
@@ -1968,6 +1986,8 @@ $('autoEamBtn').onclick = async () => {
   if(!dashJobs.length) await loadDashboard();
   eamAuto = true; eamCurrent = null; eamSent = 0; eamLinked = false; renderEamBtn();
   eamStatus('In the ServiceNow tab, click the ⚡ Fill EAM bookmark once. It then keeps working while the tab stays open.');
+  clearInterval(snPing);
+  snPing = setInterval(() => { if(!eamAuto){ clearInterval(snPing); return; } try{ if(snWin && !snWin.closed) snWin.postMessage({rl:'eam-ping'}, snOrigin); }catch{} }, 15000);
   clearInterval(eamPoll);
   eamPoll = setInterval(async () => {
     if(!eamAuto) return;
@@ -1978,6 +1998,7 @@ $('autoEamBtn').onclick = async () => {
 async function eamHello(e){
   eamLinked = true;
   const secs = parseFloat(settings.agSubmitSecs) || 10;
+  if(eamCurrent && (eamCurrent.eamWo || eamCurrent.eamAt)) eamCurrent = null; // its number already arrived
   if(!eamCurrent){
     if(eamSent >= autoLimit()){ e.source.postMessage({rl:'idle', secs, reason:'Safety limit reached.'}, e.origin); eamStop('reached the safety limit of '+autoLimit()+' jobs. Press Auto EAM again to continue'); return; }
     await loadDashboard(); // fresh copy: skip anything already created from another PC
@@ -1988,11 +2009,13 @@ async function eamHello(e){
     if(!ok){ eamCurrent = null; e.source.postMessage({rl:'idle', secs}, e.origin); eamStop('couldn’t save that '+j.asset+' was sent, so it wasn’t sent (no duplicates)'); return; }
     eamSent++;
   }
-  e.source.postMessage({rl:'job', auto:true, secs, text:snPayload(eamCurrent)}, e.origin);
-  eamStatus('creating the Work Order for '+eamCurrent.asset+'…');
+  const cur = eamCurrent; // keep hold of it: a resent EAM number can clear eamCurrent while the photos load
+  try{ e.source.postMessage({rl:'wait'}, e.origin); }catch{}
+  e.source.postMessage({rl:'job', auto:true, secs, text:snPayload(cur), photos: await snPhotos(cur)}, e.origin);
+  eamStatus('creating the Work Order for '+cur.asset+'…');
 }
 // Direct link with the ServiceNow tab that → EAM opened (like Service Report Helper's EAM link)
-let pendingSn = null;
+let pendingSn = null, pendingSnJob = null, snOrigin = '*', snPing = null;
 const isSnOrigin = o => { try{ const h = new URL(o).hostname; return /(^|\.)service-now\.com$|(^|\.)servicenowservices\.com$/i.test(h) || (snHost() && h===snHost()); }catch{ return false; } };
 // ---------- Auto log / Run AGL: Repair Logger drives the Agility tab it opened ----------
 // Timers kept by a small worker: Edge slows normal timers when Repair Logger is minimised or behind other tabs
@@ -2125,9 +2148,19 @@ window.addEventListener('message', async e => {
 window.addEventListener('message', e => {
   if(!e.data || !e.data.rl || !isSnOrigin(e.origin)) return;
   if(e.data.rl==='hello' && (!e.data.v || e.data.v < FILL_LATEST)) toast('Your ⚡ Fill EAM bookmark is out of date. Settings › Fill EAM › Make the bookmark, then replace it.');
+  if(e.source && e.data.rl==='hello') snOrigin = e.origin;
   if(e.data.rl==='hello' && eamAuto && e.data.worker && e.source && (!snWin || e.source===snWin)){ eamHello(e); return; }
-  if(e.data.rl==='hello' && pendingSn && e.source) e.source.postMessage({rl:'job', text:pendingSn}, e.origin);
+  if(e.data.rl==='hello' && pendingSn && e.source){ try{ e.source.postMessage({rl:'wait'}, e.origin); }catch{} const src = e.source, org = e.origin, text = pendingSn; (pendingSnJob ? snPhotos(pendingSnJob) : Promise.resolve([])).then(photos => src.postMessage({rl:'job', text, photos}, org)).catch(() => src.postMessage({rl:'job', text}, org)); }
   if(e.data.rl==='eam-stopped'){ toast('Auto EAM skipped '+(e.data.asset||'a job')+': '+(e.data.reason||'')); if(eamCurrent && (eamCurrent.id===e.data.id || eamCurrent.asset===e.data.asset)) eamCurrent = null; bgTimeout(eamWake, 3000); }
+  // the ServiceNow tab resends the Work Orders it created: fill in any EAM number that didn't arrive
+  if(e.data.rl==='eam-sync' && Array.isArray(e.data.items)){ (async () => {
+    if(!dashJobs.length) await loadDashboard();
+    for(const it of e.data.items){
+      if(!it || !it.wo) continue;
+      const j = dashJobs.find(x => x.id===it.id) || logs.find(x => x.id===it.id);
+      if(j && !j.eamWo){ await applyEam(it); if(eamCurrent && (eamCurrent.id===it.id || eamCurrent.asset===it.asset)) eamCurrent = null; }
+    }
+  })().catch(()=>{}); }
   if(e.data.rl==='eam'){ applyEam(e.data); if(eamCurrent && (eamCurrent.id===e.data.id || eamCurrent.asset===e.data.asset)){ eamCurrent = null; eamStatus((e.data.asset||'')+' → '+(e.data.wo||'')+' created. '+(eamQueue().length ? 'Next…' : '')); } }
 });
 let woChecking = false;
@@ -2628,7 +2661,7 @@ function bindSettings(){
     r.checked = r.value===settings.mode;
     r.onchange = () => { settings.mode=r.value; saveSettings(); showModeSettings(); };
   });
-  ['defaultRoom','odFolder','odFile','odClient','odTenant','shareFile','ghOwner','ghRepo','ghBranch','ghFolder','appRepo','appBranch','appPath','agAsset','agFault','agResolution','agStart','agEnd','agDecouple','agRoom','agRoomUncheck','agRoomPrefix','agTriage','agAssetTag','agResponse','agReqMinus','agSubmitSecs','agMaxHours','agAutoUrl','agAddLabel','agAutoEvery','agAutoLimit','agWaitRoom','agWaitDecouple','agWaitEquipment','agWaitDropdown','agWaitMes','agWaitFields','snNewUrl','snAssignee','snAsset','snAssigned','snSummary','snInfo','snAglRef','snWait','snTable','snKeepValues'].forEach(k=>{
+  ['defaultRoom','odFolder','odFile','odClient','odTenant','shareFile','ghOwner','ghRepo','ghBranch','ghFolder','appRepo','appBranch','appPath','agAsset','agFault','agResolution','agStart','agEnd','agDecouple','agRoom','agRoomUncheck','agRoomPrefix','agTriage','agAssetTag','agResponse','agReqMinus','agSubmitSecs','agMaxHours','agAutoUrl','agAddLabel','agAutoEvery','agAutoLimit','agWaitRoom','agWaitDecouple','agWaitEquipment','agWaitDropdown','agWaitMes','agWaitFields','snNewUrl','snAssignee','snAsset','snAssigned','snSummary','snInfo','snAglRef','snWait','snTable','snKeepValues','snAttachType'].forEach(k=>{
     $(k).value = settings[k]||'';
     $(k).addEventListener('change', ()=>{ settings[k]=$(k).value.trim(); saveSettings(); renderSaveLoc(); });
   });
@@ -2670,6 +2703,8 @@ function bindSettings(){
   $('assetUpBtn').onclick = () => $('assetFile').click();
   $('assetFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value=''; if(f) uploadAssets(f); });
   $('assetRefreshBtn').onclick = () => { store.set('assetSha', ''); loadAssets(true); };
+  $('snPhotos').checked = settings.snPhotos !== false;
+  $('snPhotos').addEventListener('change', () => { settings.snPhotos = $('snPhotos').checked; saveSettings(); });
   $('phraseOn').checked = settings.phraseOn !== false;
   $('phraseOn').addEventListener('change', () => { settings.phraseOn = $('phraseOn').checked; saveSettings(); renderSuggest(); });
   $('scriptFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value=''; if(f) uploadScript(f); });
