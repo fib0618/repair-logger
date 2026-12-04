@@ -610,8 +610,8 @@ tr.sel td{background:rgba(220,38,38,.08)}
 <script type="text/plain" id="lockedScript"></script>
 <script>
 (async () => {
-const APP_VERSION = '2.32.1';
-const FILL_LATEST = '4.8.1'; // the Fill AGL / Fill EAM script this app expects
+const APP_VERSION = '2.33.0';
+const FILL_LATEST = '4.8.2'; // the Fill AGL / Fill EAM script this app expects
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d){ try{ const v = localStorage.getItem('rl_'+k); return v==null ? d : JSON.parse(v); }catch{ return d; } },
@@ -1900,13 +1900,25 @@ function snPayload(j){
   const keepValues = (settings.snKeepValues||'').split('\n').map(l => l.split('=')).filter(p => p.length>1 && p[0].trim() && p.slice(1).join('=').trim()).map(p => ({label:p[0].trim(), value:p.slice(1).join('=').trim()}));
   return 'REPAIRLOGGER-SN2:'+JSON.stringify({v:2, id:j.id, asset:j.asset, photoCount: settings.snPhotos !== false ? (j.photos||[]).length : 0, attachType: (settings.snAttachType||'Image').trim(), table:(settings.snTable||'x_nuvo_eam_clinical_work_orders').trim(), wait:secs('snWait',2), keepValues, fields});
 }
+// The job with its photos inside (base64), so they reach ServiceNow even through the clipboard / another browser
+async function snPayloadWithPhotos(j){
+  const base = snPayload(j);
+  if(settings.snPhotos === false || !(j.photos||[]).length) return base;
+  const photos = await Promise.race([snPhotos(j), new Promise(r => setTimeout(() => r(null), 4000))]); // don't hold up the copy for long
+  if(!photos || !photos.length) return base;
+  const data = JSON.parse(base.slice(base.indexOf(':')+1));
+  data.photosData = [];
+  for(const p of photos) data.photosData.push({name:p.name, type:p.type, b64: b64e(new Uint8Array(await p.blob.arrayBuffer()))});
+  return 'REPAIRLOGGER-SN2:'+JSON.stringify(data);
+}
 async function sendToEam(j){
-  const text = snPayload(j);
+  if((j.photos||[]).length && settings.snPhotos !== false) toast('Getting '+j.asset+' and its photos ready…');
+  const text = await snPayloadWithPhotos(j);
   try{ await navigator.clipboard.writeText(text); }
   catch{ const t=document.createElement('textarea'); t.value=text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
   pendingSn = text; pendingSnJob = j;
-  if(settings.snNewUrl) window.open(settings.snNewUrl, 'rl-servicenow');
-  toast(`${j.asset} ready. In ServiceNow click the ⚡ Fill EAM bookmark (its panel should show ${FILL_LATEST}).`);
+  if(settings.snNewUrl && !window.open(settings.snNewUrl, 'rl-servicenow')) toast('Copied. Open ServiceNow yourself (the browser blocked the new tab).');
+  toast(`${j.asset}${/photosData/.test(text) ? ' and its photos' : ''} ready. In ServiceNow click the ⚡ Fill EAM bookmark (its panel should show ${FILL_LATEST}).`);
   if(!j.snAt){ await updateJob(j, {snAt: localInput(new Date()).replace('T',' ')}); renderDash(); }
 }
 async function markEam(j){
