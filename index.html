@@ -610,8 +610,8 @@ tr.sel td{background:rgba(220,38,38,.08)}
 <script type="text/plain" id="lockedScript"></script>
 <script>
 (async () => {
-const APP_VERSION = '2.33.0';
-const FILL_LATEST = '4.8.2'; // the Fill AGL / Fill EAM script this app expects
+const APP_VERSION = '2.33.1';
+const FILL_LATEST = '4.8.3'; // the Fill AGL / Fill EAM script this app expects
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d){ try{ const v = localStorage.getItem('rl_'+k); return v==null ? d : JSON.parse(v); }catch{ return d; } },
@@ -2043,6 +2043,7 @@ const bgTimeout = (() => {
 const autoLimit = () => Math.max(1, parseInt(settings.agAutoLimit) || 20);
 let autoSent = 0;
 let autoPing = null;
+setInterval(() => { try{ if(typeof aglWin !== 'undefined' && aglWin && !aglWin.closed && autoMode==='off') aglWin.postMessage({rl:'agl-ping'}, aglOrigin()); }catch{} }, 30000);
 let aglWin = null, autoMode = 'off', autoCurrent = null, autoStarted = 0, runIds = null, autoDone = 0, autoStopped = 0, autoPoll = null;
 const aglOrigin = () => { try{ return new URL(settings.agAutoUrl || DEFAULT_SETTINGS.agAutoUrl).origin; }catch{ return 'https://agility'; } };
 const waitingJobs = () => dashJobs.filter(j => j.status!=='completed' && !j.aglWo && !j.agilityAt).sort((a,b) => String(a.id).localeCompare(String(b.id)));
@@ -2146,6 +2147,16 @@ window.addEventListener('message', async e => {
     e.source.postMessage({rl:'agl-job', text:agilityPayload(autoCurrent), id:autoCurrent.id+(autoCurrent.aglResend ? '~resend'+autoCurrent.aglResend : ''), asset:autoCurrent.asset, from:location.origin, url:settings.agAutoUrl || DEFAULT_SETTINGS.agAutoUrl, add:settings.agAddLabel || DEFAULT_SETTINGS.agAddLabel}, e.origin);
     autoStatus('Logging '+autoCurrent.asset+' in Agility…'+(autoMode==='run' ? ' ('+(autoDone+autoStopped+1)+' of '+runIds.length+')' : ''));
   }
+  if(d.rl==='agl-sync' && Array.isArray(d.items)){ (async () => {
+    if(!dashJobs.length) await loadDashboard();
+    for(const it of d.items){
+      if(!it || !it.wo) continue;
+      const j = dashJobs.find(x => x.id===it.id) || logs.find(x => x.id===it.id) || dashJobs.find(x => it.id && String(it.id).startsWith(x.id+'~'));
+      if(j && !j.aglWo) await applyAglWo(Object.assign({}, it, {id:j.id}), false);
+      if(j && autoCurrent && autoCurrent.id===j.id){ autoCurrent = null; autoDone++; autoStatus(j.asset+': AGL WO# '+it.wo+' saved. '+(autoQueue().length ? 'Next job…' : '')); bgTimeout(autoWake, 3000); }
+    }
+    renderAutoBtns();
+  })().catch(()=>{}); return; }
   if(d.rl==='agl-wo'){
     const j = await applyAglWo(d, false);
     if(autoCurrent && (autoCurrent.id===d.id || autoCurrent.asset===d.asset)){ autoCurrent = null; autoDone++; autoStatus((d.asset||'')+': AGL WO# '+d.wo+' saved. '+(autoQueue().length ? 'Next job…' : '')); }
