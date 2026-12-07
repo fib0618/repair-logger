@@ -610,8 +610,8 @@ tr.sel td{background:rgba(220,38,38,.08)}
 <script type="text/plain" id="lockedScript"></script>
 <script>
 (async () => {
-const APP_VERSION = '2.33.1';
-const FILL_LATEST = '4.8.3'; // the Fill AGL / Fill EAM script this app expects
+const APP_VERSION = '2.33.2';
+const FILL_LATEST = '4.8.4'; // the Fill AGL / Fill EAM script this app expects
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d){ try{ const v = localStorage.getItem('rl_'+k); return v==null ? d : JSON.parse(v); }catch{ return d; } },
@@ -2009,6 +2009,7 @@ $('autoEamBtn').onclick = async () => {
 };
 async function eamHello(e){
   eamLinked = true;
+  try{ e.source.postMessage({rl:'wait'}, e.origin); }catch{} // the ServiceNow tab only waits 3 s for a first answer
   const secs = parseFloat(settings.agSubmitSecs) || 10;
   if(eamCurrent && (eamCurrent.eamWo || eamCurrent.eamAt)) eamCurrent = null; // its number already arrived
   if(!eamCurrent){
@@ -2172,7 +2173,7 @@ window.addEventListener('message', e => {
   if(!e.data || !e.data.rl || !isSnOrigin(e.origin)) return;
   if(e.data.rl==='hello' && (!e.data.v || e.data.v < FILL_LATEST)) toast('Your ⚡ Fill EAM bookmark is out of date. Settings › Fill EAM › Make the bookmark, then replace it.');
   if(e.source && e.data.rl==='hello') snOrigin = e.origin;
-  if(e.data.rl==='hello' && eamAuto && e.data.worker && e.source && (!snWin || e.source===snWin)){ eamHello(e); return; }
+  if(e.data.rl==='hello' && eamAuto && e.data.worker && e.source){ snWin = e.source; eamHello(e); return; }
   if(e.data.rl==='hello' && pendingSn && e.source){ try{ e.source.postMessage({rl:'wait'}, e.origin); }catch{} const src = e.source, org = e.origin, text = pendingSn; (pendingSnJob ? snPhotos(pendingSnJob) : Promise.resolve([])).then(photos => src.postMessage({rl:'job', text, photos}, org)).catch(() => src.postMessage({rl:'job', text}, org)); }
   if(e.data.rl==='eam-stopped'){ toast('Auto EAM skipped '+(e.data.asset||'a job')+': '+(e.data.reason||'')); if(eamCurrent && (eamCurrent.id===e.data.id || eamCurrent.asset===e.data.asset)) eamCurrent = null; bgTimeout(eamWake, 3000); }
   // the ServiceNow tab resends the Work Orders it created: fill in any EAM number that didn't arrive
