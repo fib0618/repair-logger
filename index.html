@@ -612,7 +612,7 @@ tr.sel td{background:rgba(220,38,38,.08)}
 <script type="text/plain" id="lockedScript"></script>
 <script>
 (async () => {
-const APP_VERSION = '2.34.0';
+const APP_VERSION = '2.35.0';
 const FILL_LATEST = '4.8.4'; // the Fill AGL / Fill EAM script this app expects
 const $ = id => document.getElementById(id);
 const store = {
@@ -1945,6 +1945,10 @@ function editJob(j){
       <div class="field" style="flex:1;min-width:180px"><label>End time</label><input type="datetime-local" data-k="end"></div></div>
     <div class="row"><div class="field" style="flex:1;min-width:160px"><label>AGL WO#</label><input data-k="aglWo" inputmode="numeric" placeholder="e.g. 10545336"></div>
       <div class="field" style="flex:1;min-width:160px"><label>EAM (ServiceNow) WO#</label><input data-k="eamWo" placeholder="e.g. CWKD1096073"></div></div>
+    <div class="field"><label>Photos <span class="hint" style="font-weight:400" data-phint></span></label>
+      <div class="thumbs" data-pthumbs></div>
+      <div class="row" style="margin-top:6px"><button class="btn small" data-pcam type="button">📷 Take photo</button><button class="btn small" data-ppick type="button">🖼 Add photos</button></div>
+      <input data-pcamin type="file" accept="image/*" capture="environment" class="hidden"><input data-ppickin type="file" accept="image/*" multiple class="hidden"></div>
     <label class="radio"><input type="checkbox" data-k="noAgl"><span>No Agility needed (already has an Agility WO). Auto log / Run AGL skip it</span></label>
     <label class="radio"><input type="checkbox" data-k="aglSent"><span>Sent to Agility (✓ AGL). Untick so Auto log / Run AGL sends it (only if it isn’t in Agility)</span></label>
     <label class="radio"><input type="checkbox" data-k="eamFlag"><span>Log in EAM (ServiceNow) — Auto EAM picks it up after the AGL WO#</span></label>
@@ -1953,8 +1957,29 @@ function editJob(j){
   const q = k => bg.querySelector('[data-k="'+k+'"]');
   ['room','asset','fault','resolution','aglWo','eamWo'].forEach(k => q(k).value = j[k]||'');
   q('start').value = toInput(j.start); q('end').value = toInput(j.end); q('eam').checked = !!j.eamAt; q('eamFlag').checked = !!j.eam; q('aglSent').checked = !!j.agilityAt; q('noAgl').checked = !!j.noAgl;
-  bg.querySelector('[data-x]').onclick = () => bg.remove();
-  bg.onclick = e => { if(e.target===bg) bg.remove(); };
+  // Photos: keep, remove or add (e.g. ones you forgot, before the job goes to EAM)
+  const ph = (j.photos||[]).map(name => ({name})), urls = [];
+  const pq = k => bg.querySelector('[data-'+k+']');
+  pq('phint').textContent = j.eamAt ? '(EAM is already logged: new photos won’t reach that Work Order)' : '(added photos go to EAM with the job)';
+  const drawPh = () => {
+    const c = pq('pthumbs'); c.innerHTML = '';
+    if(!ph.length) c.innerHTML = '<span class="hint">No photos</span>';
+    ph.forEach((p, i) => {
+      const d = document.createElement('div'); d.className = 'thumb'; const img = document.createElement('img'); d.appendChild(img);
+      if(p.url) img.src = p.url; else photoBlob(p.name).then(b => { if(b){ p.url = URL.createObjectURL(b); urls.push(p.url); img.src = p.url; } }).catch(()=>{});
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = 'Remove this photo from the job';
+      x.onclick = () => { ph.splice(i, 1); drawPh(); };
+      d.appendChild(x); c.appendChild(d);
+    });
+  };
+  const addPh = async files => { for(const f of files){ const blob = await compress(f); const url = URL.createObjectURL(blob); urls.push(url); ph.push({blob, url}); } drawPh(); };
+  pq('pcam').onclick = () => pq('pcamin').click(); pq('ppick').onclick = () => pq('ppickin').click();
+  pq('pcamin').onchange = e => { addPh([...e.target.files]); e.target.value = ''; };
+  pq('ppickin').onchange = e => { addPh([...e.target.files]); e.target.value = ''; };
+  drawPh();
+  const close = () => { bg.remove(); setTimeout(() => urls.forEach(u => { if(!Object.values(photoUrlCache).includes(u)) URL.revokeObjectURL(u); }), 60000); };
+  bg.querySelector('[data-x]').onclick = close;
+  bg.onclick = e => { if(e.target===bg) close(); };
   bg.querySelector('[data-save]').onclick = async () => {
     const res = q('resolution').value.trim(), st = q('start').value, en = q('end').value, wo = q('aglWo').value.trim();
     if(!q('asset').value.trim()) return toast('Asset ID is required');
@@ -1965,7 +1990,21 @@ function editJob(j){
       durationMin:(st && en) ? Math.round((new Date(en)-new Date(st))/60000) : '',
       aglWo:wo, aglAt: wo ? (j.aglAt || now) : null, agilityAt: q('aglSent').checked ? (j.agilityAt || now) : null, aglResend: (!q('aglSent').checked && j.agilityAt) ? (j.aglResend||0) + 1 : (j.aglResend||0), noAgl:q('noAgl').checked, eam:q('eamFlag').checked, eamWo:q('eamWo').value.trim(), eamAt: (q('eam').checked || q('eamWo').value.trim()) ? (j.eamAt || now) : null};
     bg.querySelector('[data-save]').disabled = true;
-    const ok = await updateJob(j, ch); bg.remove(); renderDash(); if(ok) toast('Job updated');
+    // store new photos on this device and wherever the job lives, then save the new list
+    const used = new Set(j.photos||[]); let n = 0, added = 0;
+    try{
+      for(const p of ph){
+        if(p.name) continue;
+        do{ n++; p.name = j.id+'_'+n+'.jpg'; } while(used.has(p.name)); used.add(p.name);
+        await idb.put('p:'+p.name, p.blob); photoUrlCache[p.name] = p.url;
+        const be = dashSourceGH ? ghBackend : dashSourceFS ? fsBackend : dashSourceOD ? odBackend : (remoteMode() ? backend() : null);
+        if(be) await be.put('photos/'+p.name, p.blob, 'image/jpeg');
+        added++;
+      }
+    }catch(e){ bg.querySelector('[data-save]').disabled = false; return toast('Couldn’t save the photos: '+e.message); }
+    ch.photos = ph.map(p => p.name);
+    const local = logs.find(l => l.id===j.id); if(local){ local.done ||= {}; local.done.photos = [...new Set([...(local.done.photos||[]), ...ch.photos])]; }
+    const ok = await updateJob(j, ch); close(); renderDash(); if(ok) toast('Job updated'+(added ? ' · '+added+' photo(s) added' : ''));
   };
   document.body.appendChild(bg); q('room').focus();
 }
