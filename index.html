@@ -252,6 +252,8 @@ tr.sel td{background:rgba(220,38,38,.08)}
       <input id="photoPick" type="file" accept="image/*" multiple class="hidden">
       <div class="thumbs" id="photoThumbs"></div>
     </div>
+    <label class="radio" style="margin:4px 0 6px"><input type="checkbox" id="noAglFlag"><span><b>No Agility needed</b> (I already have an Agility WO)<br><span class="hint">Auto log / Run AGL won’t create a new one. The job waits until the Agility WO# is entered.</span></span></label>
+    <div class="field hidden" id="aglWoBox" style="margin:0 0 10px 28px"><label for="aglWoIn" style="font-weight:400">Existing Agility WO# (or add it later with ✎ Edit / “＋ AGL WO#” on the Dashboard)</label><input id="aglWoIn" inputmode="numeric" placeholder="e.g. 10583965" style="max-width:220px"></div>
     <label class="radio" style="margin:4px 0 12px"><input type="checkbox" id="eamFlag"><span><b>Log in EAM (ServiceNow) too</b><br><span class="hint">After the Agility WO# arrives, Auto EAM creates the ServiceNow Work Order.</span></span></label>
     <button class="btn primary block" id="saveBtn" type="button">Save job</button>
     <button class="btn block" id="clearBtn" type="button" style="margin-top:8px">🧹 Clear form</button>
@@ -610,7 +612,7 @@ tr.sel td{background:rgba(220,38,38,.08)}
 <script type="text/plain" id="lockedScript"></script>
 <script>
 (async () => {
-const APP_VERSION = '2.33.2';
+const APP_VERSION = '2.34.0';
 const FILL_LATEST = '4.8.4'; // the Fill AGL / Fill EAM script this app expects
 const $ = id => document.getElementById(id);
 const store = {
@@ -1615,6 +1617,7 @@ $('saveBtn').onclick = async () => {
     durationMin: ($('start').value && $('end').value) ? Math.round((new Date($('end').value)-new Date($('start').value))/60000) : '',
     model: assetOf(asset)?.model || '', vendor: assetOf(asset)?.vendor || '', description: assetOf(asset)?.desc || '',
     photos, status: 'open', completedAt: null, eam: eamChoice,
+    noAgl: $('noAglFlag').checked, aglWo: ($('noAglFlag').checked && $('aglWoIn').value.trim()) || '', aglAt: ($('noAglFlag').checked && $('aglWoIn').value.trim()) ? localInput(new Date()).replace('T',' ') : null,
     synced: false
   };
   logs.unshift(job); saveLogs(); phraseCache = null;
@@ -1637,11 +1640,13 @@ $('saveBtn').onclick = async () => {
   } finally { $('saveBtn').disabled=false; }
   ['room','asset','fault','resolution'].forEach(f=>$(f).value='');
   showAssetInfo(); renderSuggest(); $('serialBox').classList.add('hidden'); $('serialIn').value=''; $('serialResults').innerHTML='';
+  $('noAglFlag').checked = false; $('aglWoIn').value = ''; $('aglWoBox').classList.add('hidden');
   draftPhotos.forEach(p=>URL.revokeObjectURL(p.url)); draftPhotos=[]; renderThumbs();
   setTimesManual(false); setEndNow(); renderTagChips();
 };
 
 $('eamFlag').checked = !!settings.eamLast;
+$('noAglFlag').addEventListener('change', () => { $('aglWoBox').classList.toggle('hidden', !$('noAglFlag').checked); if($('noAglFlag').checked) $('aglWoIn').focus(); });
 // "Log this job in EAM too?" when saving
 function askEam(){
   return new Promise(res => {
@@ -1667,6 +1672,7 @@ $('clearBtn').onclick = () => {
   stopScan();
   ['room','asset','fault','resolution'].forEach(f=>$(f).value='');
   showAssetInfo(); renderSuggest(); $('serialBox').classList.add('hidden'); $('serialIn').value=''; $('serialResults').innerHTML='';
+  $('noAglFlag').checked = false; $('aglWoIn').value = ''; $('aglWoBox').classList.add('hidden');
   draftPhotos.forEach(p=>URL.revokeObjectURL(p.url)); draftPhotos=[]; renderThumbs();
   $('saveStatus').textContent=''; scanMsg(''); setTimesManual(false); setEndNow(); renderTagChips();
   toast('Form cleared');
@@ -1939,13 +1945,14 @@ function editJob(j){
       <div class="field" style="flex:1;min-width:180px"><label>End time</label><input type="datetime-local" data-k="end"></div></div>
     <div class="row"><div class="field" style="flex:1;min-width:160px"><label>AGL WO#</label><input data-k="aglWo" inputmode="numeric" placeholder="e.g. 10545336"></div>
       <div class="field" style="flex:1;min-width:160px"><label>EAM (ServiceNow) WO#</label><input data-k="eamWo" placeholder="e.g. CWKD1096073"></div></div>
+    <label class="radio"><input type="checkbox" data-k="noAgl"><span>No Agility needed (already has an Agility WO). Auto log / Run AGL skip it</span></label>
     <label class="radio"><input type="checkbox" data-k="aglSent"><span>Sent to Agility (✓ AGL). Untick so Auto log / Run AGL sends it (only if it isn’t in Agility)</span></label>
     <label class="radio"><input type="checkbox" data-k="eamFlag"><span>Log in EAM (ServiceNow) — Auto EAM picks it up after the AGL WO#</span></label>
     <label class="radio"><input type="checkbox" data-k="eam"><span>EAM done (ServiceNow entered)</span></label>
     <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn" data-x type="button">Cancel</button><button class="btn primary" data-save type="button">Save changes</button></div></div>`;
   const q = k => bg.querySelector('[data-k="'+k+'"]');
   ['room','asset','fault','resolution','aglWo','eamWo'].forEach(k => q(k).value = j[k]||'');
-  q('start').value = toInput(j.start); q('end').value = toInput(j.end); q('eam').checked = !!j.eamAt; q('eamFlag').checked = !!j.eam; q('aglSent').checked = !!j.agilityAt;
+  q('start').value = toInput(j.start); q('end').value = toInput(j.end); q('eam').checked = !!j.eamAt; q('eamFlag').checked = !!j.eam; q('aglSent').checked = !!j.agilityAt; q('noAgl').checked = !!j.noAgl;
   bg.querySelector('[data-x]').onclick = () => bg.remove();
   bg.onclick = e => { if(e.target===bg) bg.remove(); };
   bg.querySelector('[data-save]').onclick = async () => {
@@ -1956,7 +1963,7 @@ function editJob(j){
       tags:[...new Set((res.match(/#[\w-]+/g)||[]).map(t=>t.toUpperCase()))],
       start:st.replace('T',' '), end:en.replace('T',' '),
       durationMin:(st && en) ? Math.round((new Date(en)-new Date(st))/60000) : '',
-      aglWo:wo, aglAt: wo ? (j.aglAt || now) : null, agilityAt: q('aglSent').checked ? (j.agilityAt || now) : null, aglResend: (!q('aglSent').checked && j.agilityAt) ? (j.aglResend||0) + 1 : (j.aglResend||0), eam:q('eamFlag').checked, eamWo:q('eamWo').value.trim(), eamAt: (q('eam').checked || q('eamWo').value.trim()) ? (j.eamAt || now) : null};
+      aglWo:wo, aglAt: wo ? (j.aglAt || now) : null, agilityAt: q('aglSent').checked ? (j.agilityAt || now) : null, aglResend: (!q('aglSent').checked && j.agilityAt) ? (j.aglResend||0) + 1 : (j.aglResend||0), noAgl:q('noAgl').checked, eam:q('eamFlag').checked, eamWo:q('eamWo').value.trim(), eamAt: (q('eam').checked || q('eamWo').value.trim()) ? (j.eamAt || now) : null};
     bg.querySelector('[data-save]').disabled = true;
     const ok = await updateJob(j, ch); bg.remove(); renderDash(); if(ok) toast('Job updated');
   };
@@ -2047,7 +2054,7 @@ let autoPing = null;
 setInterval(() => { try{ if(typeof aglWin !== 'undefined' && aglWin && !aglWin.closed && autoMode==='off') aglWin.postMessage({rl:'agl-ping'}, aglOrigin()); }catch{} }, 30000);
 let aglWin = null, autoMode = 'off', autoCurrent = null, autoStarted = 0, runIds = null, autoDone = 0, autoStopped = 0, autoPoll = null;
 const aglOrigin = () => { try{ return new URL(settings.agAutoUrl || DEFAULT_SETTINGS.agAutoUrl).origin; }catch{ return 'https://agility'; } };
-const waitingJobs = () => dashJobs.filter(j => j.status!=='completed' && !j.aglWo && !j.agilityAt).sort((a,b) => String(a.id).localeCompare(String(b.id)));
+const waitingJobs = () => dashJobs.filter(j => j.status!=='completed' && !j.aglWo && !j.agilityAt && !j.noAgl).sort((a,b) => String(a.id).localeCompare(String(b.id)));
 const autoQueue = () => autoMode==='run' ? waitingJobs().filter(j => runIds && runIds.includes(j.id)) : waitingJobs();
 function autoStatus(t){ const el = $('autoStatus'); if(el) el.textContent = t; }
 function renderAutoBtns(){
@@ -2192,7 +2199,7 @@ let woChecking = false;
 // Runs when you come back to Repair Logger, after the Dashboard loads, and when you press 📋 Paste WO#.
 async function applyAglWo(d, manual){
   if(!dashJobs.length) await loadDashboard();
-  const byAsset = arr => arr.filter(x => x.asset===d.asset && !x.aglWo && x.status!=='completed').sort((a,b) => String(b.id).localeCompare(String(a.id)))[0];
+  const byAsset = arr => arr.filter(x => x.asset===d.asset && !x.aglWo && !x.noAgl && x.status!=='completed').sort((a,b) => String(b.id).localeCompare(String(a.id)))[0];
   const j = dashJobs.find(x => x.id===d.id) || logs.find(x => x.id===d.id) || byAsset(dashJobs) || byAsset(logs);
   if(!j){ toast('AGL WO# '+d.wo+' for '+d.asset+' received, but no open job for that asset was found. Use ✎ Edit to add it.'); return null; }
   if(j.aglWo===String(d.wo)){ if(manual) toast(j.asset+' already has AGL WO# '+d.wo); return j; }
@@ -2589,6 +2596,7 @@ async function renderDash(){
       dcell(j.start), dcell(j.end), cell(j.durationMin));
     tr.append(await photoCell(j));
     const woTd = cell(j.aglWo||'');
+    if(j.noAgl && !j.aglWo) woTd.insertAdjacentHTML('beforeend','<span class="stage" style="background:#d97706" title="No new Agility WO: enter the existing one">Enter AGL WO#</span>');
     if(j.aglWo) woTd.insertAdjacentHTML('beforeend','<span class="stage agl" title="AGL done '+fmt(j.aglAt||'')+'">AGL ✓</span>');
     if(j.eamAt) woTd.insertAdjacentHTML('beforeend','<span class="stage eam" title="EAM done '+fmt(j.eamAt)+'">EAM ✓</span>');
     if(j.eam && !j.eamAt) woTd.insertAdjacentHTML('beforeend','<span class="stage" style="background:#a78bfa" title="Will be logged in EAM">EAM</span>');
@@ -2618,7 +2626,11 @@ async function renderDash(){
       lab.append(cb, 'Select'); actb.appendChild(lab);
     }
     if(dashView!=='completed'){
-      btns.push(ag);
+      if(j.noAgl && !j.aglWo){ const aw=document.createElement('button'); aw.type='button'; aw.className='btn small'; aw.textContent='＋ AGL WO#'; aw.title='Enter the existing Agility WO# for this job';
+        aw.onclick = async () => { const wo = (prompt('Agility WO# for '+j.asset+':') || '').trim(); if(!wo) return; if(!/^\d{5,}$/.test(wo) && !confirm('“'+wo+'” doesn’t look like an Agility WO#. Save it anyway?')) return;
+          const ok = await updateJob(j, {aglWo: wo, aglAt: localInput(new Date()).replace('T',' ')}); renderDash(); if(ok){ toast(j.asset+': AGL WO# '+wo+' saved'+(j.eam ? (eamAuto ? '. Auto EAM will log it.' : '. Turn on Auto EAM or press → EAM to log it in EAM.') : '')); if(j.eam && eamAuto) bgTimeout(eamWake, 1000); } };
+        btns.push(aw); }
+      else btns.push(ag);
       if(j.agilityAt && !j.aglWo){ const rs=document.createElement('button'); rs.type='button'; rs.className='btn small'; rs.textContent='↻ Resend'; rs.title='Sent to Agility before but no WO# came back. Lets Auto log / Run AGL send it again.';
         rs.onclick = async () => { if(!confirm(j.asset+' was sent to Agility before but has no WO#.\n\nLet Auto log / Run AGL send it again?\n\nOnly press OK if it is NOT already in Agility.')) return; await updateJob(j, {agilityAt: null, aglResend: (j.aglResend||0) + 1}); renderDash(); toast(j.asset+' will be sent on the next Run AGL / Auto log'); }; btns.push(rs); }
       if(j.aglWo && !j.eamAt){ const em=document.createElement('button'); em.type='button'; em.className='btn small eam'; em.textContent = j.snAt ? '✓ EAM' : '→ EAM';
